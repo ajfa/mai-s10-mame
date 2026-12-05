@@ -3,7 +3,8 @@ BS = "\\"
 systems = [
     ("cpm", "run-cpm", "CP/M 2.2 (MAI4CPM)", ["S10-BBM/MAI4CPM.IMD"], False),
     ("bbm92", "run-bbm-9.2a", "BB/M 9.2A (S10BD92A + S10UT92A)", ["S10-BBM/S10BD92A.IMD", "S10-BBM/S10UT92A.IMD"], False),
-    ("bbm93", "run-bbm-9.3d-harddisk", "BB/M 9.3D with hard disk (MAI4BBM2 + MAI4BBM1)", ["S10-BBM/MAI4BBM2.IMD", "S10-BBM/MAI4BBM1.IMD"], True),
+    ("bbm93", "run-bbm-9.3d-harddisk", "BB/M 9.3D with hard disk (MAI4BBM2 without the MENU start + MAI4BBM1)",
+     ["harddisk/MAI4BBM2-READY.IMD", "S10-BBM/MAI4BBM1.IMD"], True),
 ]
 OPTS = ("s10 -rompath roms -inipath ini -cfg_directory {W}/cfg -nvram_directory {W}/nvram"
         " -snapshot_directory {W}/snap -window -nomaximize -resolution 960x720 -skip_gameinfo")

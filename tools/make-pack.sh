@@ -25,6 +25,7 @@ cp "$S10_ROMS"/s10/012560_a0.bin "$S10_ROMS"/s10/012640_a0.bin "$S/roms/s10/"
 cp -r "$S10_DISKS/S10-BBM" "$S10_DISKS/S10-CPM" "$S/disks/"
 7z x -o"$S/disks/harddisk" "$R/pack/harddisk/bbm93-harddisk.7z" > /dev/null
 cp "$R/pack/harddisk/nvram-7270" "$S/disks/harddisk/"
+MAME="$S10_BIN" bash "$R/tools/make-ready-bootdisk.sh" "$S/disks/harddisk/MAI4BBM2-READY.IMD"
 cp "$R/src/mame/mai/s10.cpp" "$S/source/mame/mai/"
 cp "$R"/patches/*.patch "$S/source/mame/patches/"
 find "$S" -type d -exec chmod 755 {} +

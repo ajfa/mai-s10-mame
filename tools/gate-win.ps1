@@ -15,5 +15,6 @@ function Run-Bat($name, $secs, $at, $keys) {
 }
 Run-Bat "run-cpm" 45 30 'DIR|'
 Run-Bat "run-bbm-9.2a" 60 40 'RUN "***"|120586|1200|Y|'
+Run-Bat "run-bbm-9.3d-harddisk" 40 30 'PRINT 2+2|'
 Run-Bat "run-bbm-9.3d-harddisk" 110 45 'START 42,"***"|120586|1200|Y|1|'
 "gate dir: $G"

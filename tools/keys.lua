@@ -1,7 +1,7 @@
 -- Posts S10_KEYS through the natural keyboard at S10_KEYS_AT seconds ("|" = Enter),
--- and S10_KEYS2 at S10_KEYS2_AT if set. Coded keys such as {F1} are accepted (post_coded).
+-- and S10_KEYS2..6 at S10_KEYS2_AT..S10_KEYS6_AT if set. Coded keys such as {F1} are accepted (post_coded).
 local batches = {}
-for _, n in ipairs({ "", "2" }) do
+for _, n in ipairs({ "", "2", "3", "4", "5", "6" }) do
 	local keys = os.getenv("S10_KEYS" .. n)
 	if keys then
 		batches[#batches + 1] = { at = tonumber(os.getenv("S10_KEYS" .. n .. "_AT") or "15"), keys = string.gsub(keys, "|", string.char(13)) }

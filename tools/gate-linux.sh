@@ -21,5 +21,6 @@ run() { # launcher seconds keys-at keys
 }
 run run-cpm 45 30 'DIR|'
 run run-bbm-9.2a 60 40 'RUN "***"|120586|1200|Y|'
+run run-bbm-9.3d-harddisk 40 30 'PRINT 2+2|'
 run run-bbm-9.3d-harddisk 110 45 'START 42,"***"|120586|1200|Y|1|'
 echo "gate dir: $G"

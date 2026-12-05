@@ -18,8 +18,11 @@ Optional 10 MB hard disk (service manual section VII): an interface board
 that plugs into the AFC Z80 socket puts a Z80 PIO at 80-83 in front of a
 Xebec S1410 type SASI controller. It is fitted here only when a hard disk
 image is mounted (-hard: raw 256 byte sectors, or a CHD with 256 byte
-sectors). BB/M 9.3D splits it in two discs from sector 300h and ends at
-sector A0E0h (10543104 bytes); it sends 321 cylinders x 4 heads.
+sectors). The controller only reaches cylinders x heads x 32 sectors of the
+parameters the host sends (power-up default 153 x 4). The MAI hard disk
+formatter (84005, HDDFMT disk) and BB/M 9.3D send 321 x 4: 41088 sectors,
+10518528 bytes. Cylinders 0-5 hold the formatter's fault map and diagnostic
+area; BB/M 9.3D starts its discs at sector 300h (cylinder 6).
 
 Display: table driven. The AVP writes the address of a video display table
 (VDT) to ports F0/F1 every frame. VDT: status line address, then 4 bytes per
@@ -43,6 +46,7 @@ attribute, data..., C0 = end of line.
 #include "sound/beep.h"
 
 #include "emupal.h"
+#include "multibyte.h"
 #include "screen.h"
 #include "speaker.h"
 
@@ -120,6 +124,15 @@ private:
 	void sasi_command();
 	void sasi_end(u8 sense);
 	bool sasi_sector(bool write);
+	void sasi_set_params(u8 const *p);
+	bool sasi_format_track(u32 track, bool bad);
+	u32 sasi_interleave() const { return TRK_FORMATTED | std::max<u32>(m_sasi_cmd[4] & 0x1f, 1) << TRK_IL_SHIFT; }
+	u8 sasi_assign_alternate();
+	u8 *sasi_xfer() { u8 const op = m_sasi_cmd[0]; return (op == 0x03 || op == 0x0c || op == 0x0d || op == 0x0e || op == 0xe7) ? m_sasi_aux : m_sasi_buf; }
+	static u32 sasi_ecc(u8 const *data);
+	int sasi_ecc_slot(u32 lba) const;
+	void sasi_ecc_set(u32 lba, bool bad, u32 ecc);
+	u8 sasi_ecc_check(u32 lba);
 
 	void kbd_push(u8 code);
 	TIMER_CALLBACK_MEMBER(kbd_scan);
@@ -188,13 +201,27 @@ private:
 	u8 m_pio_b = 0;
 	u8 m_sasi_phase = SASI_FREE;
 	u8 m_sasi_cmd[6]{};
-	u8 m_sasi_buf[256]{};
+	u8 m_sasi_buf[260]{};       // the controller's sector buffer (+ 4 ECC bytes for read and write long)
+	u8 m_sasi_pending = 0;      // error to report when the transfer ends (18: corrected data)
+	u8 m_sasi_burst = 0;        // ECC burst length of the last correction
+	static constexpr unsigned ECC_SLOTS = 16;
+	u32 m_ecc_lba[ECC_SLOTS]{}; // sectors written long with ECC bytes that do not match their data
+	u32 m_ecc_val[ECC_SLOTS]{};
+	u8 m_ecc_used[ECC_SLOTS]{};
+	std::unique_ptr<u32[]> m_ecc_syn; // syndrome of each of the 2080 bits of a sector
+	u8 m_sasi_aux[8]{};         // sense, drive parameters, alternate track, ECC length
+	u8 m_sasi_params[8]{};
+	u32 m_sasi_limit = 0;       // sectors reachable with the current parameters
+	std::vector<u32> m_sasi_trk = std::vector<u32>(0x10000); // per 32 sector track: TRK_* flags, alternate track
+	enum : u32 { TRK_BAD = 1U << 16, TRK_ALT = 1U << 17, TRK_MAPPED = 1U << 18, TRK_FORMATTED = 1U << 19, TRK_IL_SHIFT = 20 };
+	static constexpr u8 SASI_DEFAULT_PARAMS[8] = { 0x00, 0x99, 0x04, 0x00, 0x80, 0x00, 0x40, 0x0b }; // 153 x 4
 	u16 m_sasi_pos = 0;
 	u16 m_sasi_len = 0;
 	u32 m_sasi_lba = 0;
 	u16 m_sasi_blocks = 0;
 	u8 m_sasi_status = 0;
 	u8 m_sasi_sense = 0;
+	attotime m_sasi_done;       // REQ stays low until the command has run
 };
 
 
@@ -532,14 +559,34 @@ void s10_state::fdc_drq_w(int state)
 }
 
 
-// Hard disk interface, as BB/M 9.3D drives it (polled, PIO interrupts off).
-// Port A (80) is the SASI data bus. Port B (81) in: bit 0 BUSY, 1 REQ, 3 MSG
-// (deduced), 5 C/D, 6 I/O; out: bit 2 (deduced: RST) and bit 4 SEL. The
-// board holds the Z80 in WAIT until REQ, so whole blocks go with blind
-// OTIR/INIR; here the controller is always ready. The PIO control words
-// (mode 2 on A, bit mode on B) are accepted and ignored.
-// SASI commands follow the Xebec S1410 (manual tables 7-12 to 7-15): 6 byte
-// DCB, 256 byte sectors, two completion bytes, 4 bytes of sense.
+// Hard disk interface (polled, PIO interrupts off). Port A (80) is the SASI
+// data bus. Port B (81), with the names MAI's 84005 diagnostic gives them:
+// in bit 0 BUSY, 1 OREADY (REQ), 3 MSG, 5 C/D, 6 IREADY (I/O); out bit 2 RST
+// and bit 4 SEL. The diagnostic wants bit 3 clear while idle, in reset and in
+// the command phase, and waits for it before reading the status byte, so here
+// it is set in the status and message phases (deduced from that program, not
+// from a schematic). Its addressing test also wants bit 1 set while SEL is
+// held and no controller answers, and port A to read 0 with the bus free.
+// The board holds the Z80 in WAIT until REQ, so whole
+// blocks go with blind OTIR/INIR; here the data port always answers at once.
+// The PIO control words (mode 2 on A, bit mode on B) are accepted and ignored.
+// SASI commands follow the Xebec S1410 (service manual 7.3.4, tables 7-12 to
+// 7-15): 6 byte DCB, 256 byte sectors, two completion bytes, 4 bytes of
+// sense. The manual leaves out 0E (format alternate track), 0F and 10 (write
+// and read the sector buffer), which the MAI formatter uses; they are done as
+// on the S1410A (Xebec 104478B, Feb 1984), as are format data (6C, or the
+// sector buffer when control byte bit 5 is set) and bad and alternate tracks
+// (errors 19, 1C-1F), and check track format (19 on a bad track, 1A when the
+// interleave is not the one the track was formatted with; 0 counts as 1). Those marks live in
+// the ID fields of a real disk; a raw image holds only data, so here they last
+// only while the machine runs, and a track not formatted since passes. Read
+// long, write long (E5, E6) and data ECC work as in the S1410A: a sector written
+// long with ECC bytes that do not match reads back corrected (18) if the error
+// is one burst within the ECC length the host set, else uncorrectable (11);
+// such sectors are also kept only while the machine runs.
+// After the last byte of a command REQ stays low for 1 ms (the controller is
+// executing, a guessed time) before the status phase; the data port answers at
+// once, as the board's WAIT would let it.
 
 std::error_condition s10_state::hdd_load(device_image_interface &image)
 {
@@ -550,6 +597,48 @@ std::error_condition s10_state::hdd_load(device_image_interface &image)
 	return std::error_condition();
 }
 
+void s10_state::sasi_set_params(u8 const *p)
+{
+	std::copy_n(p, 8, m_sasi_params);
+	m_sasi_limit = (p[0] << 8 | p[1]) * (p[2] & 0x0f) * 32;
+	LOGMASKED(LOG_IO, "HD drive parameters %02x %02x %02x %02x %02x %02x %02x %02x (%u sectors)\n",
+			p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], m_sasi_limit);
+}
+
+// Formats one track: clears its bad and alternate marks and writes the data
+// pattern, or with bad set marks it bad and leaves the data alone.
+bool s10_state::sasi_format_track(u32 track, bool bad)
+{
+	m_sasi_trk[track] = (bad ? TRK_BAD : 0) | sasi_interleave();
+	for (unsigned i = 0; i < ECC_SLOTS; i++)
+		if (m_ecc_used[i] && (m_ecc_lba[i] >> 5) == track)
+			m_ecc_used[i] = 0;
+	if (!bad)
+		for (u32 s = 0; s < 32; s++)
+			if (!m_hdd->write(track << 5 | s, m_sasi_buf))
+				return false;
+	return true;
+}
+
+// Format alternate track (0E), once the 3 address bytes are in
+u8 s10_state::sasi_assign_alternate()
+{
+	u32 const bad = m_sasi_lba >> 5;
+	u32 const alt = ((m_sasi_aux[0] & 0x1f) << 16 | m_sasi_aux[1] << 8 | m_sasi_aux[2]) >> 5;
+	LOGMASKED(LOG_IO, "HD alternate track %04x for bad track %04x\n", alt, bad);
+	if (alt == bad)
+		return 0x1f; // alternate and defective track the same
+	if ((alt << 5) >= std::min(m_sasi_limit, m_hd_sectors))
+		return 0x21;
+	if (m_sasi_trk[alt] & (TRK_BAD | TRK_ALT))
+		return 0x1d; // already an alternate, or flagged bad
+	if (!sasi_format_track(alt, false) || !sasi_format_track(bad, false))
+		return 0x14;
+	m_sasi_trk[alt] = TRK_ALT | sasi_interleave();
+	m_sasi_trk[bad] = TRK_MAPPED | alt | sasi_interleave();
+	return 0;
+}
+
 u8 s10_state::hd_r(offs_t offset)
 {
 	if (!m_hdd->exists())
@@ -558,8 +647,9 @@ u8 s10_state::hd_r(offs_t offset)
 	u8 const p = m_sasi_phase;
 	if (offset == 1)
 		return (m_pio_b & 0x14)
-			| (p != SASI_FREE ? 0x03 : 0)
-			| (p == SASI_MESSAGE ? 0x08 : 0)
+			| (p != SASI_FREE ? 0x01 : 0)
+			| ((p != SASI_FREE ? (p < SASI_STATUS || machine().time() >= m_sasi_done) : BIT(m_pio_b, 4)) ? 0x02 : 0)
+			| (p >= SASI_STATUS ? 0x08 : 0)
 			| ((p == SASI_COMMAND || p >= SASI_STATUS) ? 0x20 : 0)
 			| ((p == SASI_DATA_IN || p >= SASI_STATUS) ? 0x40 : 0);
 	if (offset != 0)
@@ -570,7 +660,7 @@ u8 s10_state::hd_r(offs_t offset)
 	{
 	case SASI_DATA_IN:
 	{
-		u8 const data = m_sasi_buf[m_sasi_pos];
+		u8 const data = sasi_xfer()[m_sasi_pos];
 		if (fx && ++m_sasi_pos == m_sasi_len)
 		{
 			if (--m_sasi_blocks)
@@ -580,7 +670,7 @@ u8 s10_state::hd_r(offs_t offset)
 					m_sasi_pos = 0;
 			}
 			else
-				sasi_end(0);
+				sasi_end(m_sasi_pending);
 		}
 		return data;
 	}
@@ -592,8 +682,8 @@ u8 s10_state::hd_r(offs_t offset)
 		if (fx)
 			m_sasi_phase = SASI_FREE;
 		return 0;
-	default:
-		return m_pio_a;
+	default: // the host's latch; with the bus free and no SEL nothing drives it
+		return (p != SASI_FREE || BIT(m_pio_b, 4)) ? m_pio_a : 0;
 	}
 }
 
@@ -614,23 +704,29 @@ void s10_state::hd_w(offs_t offset, u8 data)
 		}
 		else if (m_sasi_phase == SASI_DATA_OUT)
 		{
-			m_sasi_buf[m_sasi_pos++] = data;
+			sasi_xfer()[m_sasi_pos++] = data;
 			if (m_sasi_pos == m_sasi_len)
 			{
-				if (m_sasi_cmd[0] == 0x0a)
+				switch (m_sasi_cmd[0])
 				{
+				case 0x0a:
+				case 0xe6:
 					if (!sasi_sector(true))
-						break;
+						return;
 					if (--m_sasi_blocks)
 					{
 						m_sasi_lba++;
 						m_sasi_pos = 0;
-						break;
+						return;
 					}
+					break;
+				case 0x0c:
+					sasi_set_params(m_sasi_aux);
+					break;
+				case 0x0e:
+					sasi_end(sasi_assign_alternate());
+					return;
 				}
-				else
-					LOGMASKED(LOG_IO, "HD drive parameters %02x %02x %02x %02x %02x %02x %02x %02x\n",
-							m_sasi_buf[0], m_sasi_buf[1], m_sasi_buf[2], m_sasi_buf[3], m_sasi_buf[4], m_sasi_buf[5], m_sasi_buf[6], m_sasi_buf[7]);
 				sasi_end(0);
 			}
 		}
@@ -638,7 +734,11 @@ void s10_state::hd_w(offs_t offset, u8 data)
 
 	case 1:
 		if (BIT(data, 2))
+		{
+			if (!BIT(m_pio_b, 2)) // reset: the controller goes back to its default parameters
+				sasi_set_params(SASI_DEFAULT_PARAMS);
 			m_sasi_phase = SASI_FREE;
+		}
 		else if (BIT(data, 4) && !BIT(m_pio_b, 4) && m_sasi_phase == SASI_FREE && BIT(m_pio_a, 0))
 		{
 			m_sasi_phase = SASI_COMMAND;
@@ -652,29 +752,45 @@ void s10_state::hd_w(offs_t offset, u8 data)
 void s10_state::sasi_command()
 {
 	u8 const *const c = m_sasi_cmd;
+	u32 const last = m_sasi_lba; // what request sense reports
 	m_sasi_lba = (c[1] & 0x1f) << 16 | c[2] << 8 | c[3];
 	m_sasi_blocks = c[4] ? c[4] : 256;
 	m_sasi_pos = 0;
+	m_sasi_pending = 0;
 	bool const lun1 = BIT(c[1], 5);
+	u32 const limit = std::min(m_sasi_limit, m_hd_sectors);
 	LOGMASKED(LOG_IO, "HD command %02x %02x %02x %02x %02x %02x\n", c[0], c[1], c[2], c[3], c[4], c[5]);
+
+	auto data_in = [this] (u16 len) { m_sasi_blocks = 1; m_sasi_len = len; m_sasi_phase = SASI_DATA_IN; };
+	auto data_out = [this] (u16 len) { m_sasi_blocks = 1; m_sasi_len = len; m_sasi_phase = SASI_DATA_OUT; };
 
 	switch (c[0])
 	{
 	case 0x03: // request sense
-		m_sasi_buf[0] = m_sasi_sense;
-		m_sasi_buf[1] = (c[1] & 0x20) | (m_sasi_lba >> 16 & 0x1f);
-		m_sasi_buf[2] = m_sasi_lba >> 8;
-		m_sasi_buf[3] = m_sasi_lba;
+		m_sasi_aux[0] = m_sasi_sense;
+		m_sasi_aux[1] = (c[1] & 0x20) | (last >> 16 & 0x1f);
+		m_sasi_aux[2] = last >> 8;
+		m_sasi_aux[3] = last;
+		m_sasi_lba = last;
 		m_sasi_sense = 0;
-		m_sasi_blocks = 1;
-		m_sasi_len = 4;
-		m_sasi_phase = SASI_DATA_IN;
+		data_in(4);
 		return;
 
 	case 0x0c: // initialize drive characteristics
-		m_sasi_blocks = 1;
-		m_sasi_len = 8;
-		m_sasi_phase = SASI_DATA_OUT;
+		data_out(8);
+		return;
+
+	case 0x0d: // read ECC burst error length
+		m_sasi_aux[0] = m_sasi_burst;
+		data_in(1);
+		return;
+
+	case 0x0f: // write sector buffer
+		data_out(256);
+		return;
+
+	case 0x10: // read sector buffer
+		data_in(256);
 		return;
 
 	case 0xe0: // RAM diagnostic
@@ -693,49 +809,95 @@ void s10_state::sasi_command()
 	{
 	case 0x00: // test drive ready
 	case 0x01: // recalibrate
-	case 0x05: // check track format
-	case 0x0b: // seek
 	case 0xe3: // drive diagnostic
-		sasi_end(m_sasi_lba < m_hd_sectors || c[0] < 2 || c[0] == 0xe3 ? 0 : 0x21);
+		sasi_end(0);
 		break;
 
-	case 0x04: // format drive
-	case 0x06: // format track
-	case 0x07: // format bad track
-	{
-		// the data pattern a real controller writes is not known
-		if (c[0] == 0x04)
-			m_sasi_lba = 0;
+	case 0x05: // check track format: the interleave must match the format's
+		if (m_sasi_lba >= limit)
+			sasi_end(0x21);
 		else
+		{
+			u32 const t = m_sasi_trk[m_sasi_lba >> 5];
 			m_sasi_lba &= ~31;
-		u32 const end = c[0] == 0x04 ? m_hd_sectors : m_sasi_lba + 32;
-		if (end > m_hd_sectors)
+			if (t & TRK_BAD)
+				sasi_end(0x19); // flagged bad
+			else
+				sasi_end(((t & TRK_FORMATTED) && (t ^ sasi_interleave()) >> TRK_IL_SHIFT) ? 0x1a : 0);
+		}
+		break;
+
+	case 0x0b: // seek
+		sasi_end(m_sasi_lba < limit ? 0 : 0x21);
+		break;
+
+	case 0x04: // format drive, from the given address to the end
+	case 0x06: // format track
+	case 0x07: // format bad track (sets the flag, data fields untouched)
+	{
+		m_sasi_lba &= ~31;
+		u32 const end = c[0] == 0x04 ? limit : m_sasi_lba + 32;
+		if (m_sasi_lba >= limit || end > limit)
 		{
 			sasi_end(0x21);
 			break;
 		}
-		std::fill(std::begin(m_sasi_buf), std::end(m_sasi_buf), 0);
-		for ( ; m_sasi_lba < end; m_sasi_lba++)
-			if (!sasi_sector(true))
+		if (!BIT(c[5], 5)) // p: keep the pattern loaded with write sector buffer
+			std::fill(std::begin(m_sasi_buf), std::end(m_sasi_buf), 0x6c);
+		for ( ; m_sasi_lba < end; m_sasi_lba += 32)
+			if (!sasi_format_track(m_sasi_lba >> 5, c[0] == 0x07))
+			{
+				sasi_end(0x14);
 				return;
+			}
 		sasi_end(0);
 		break;
 	}
 
+	case 0x0e: // format alternate track: 3 bytes, the alternate's address
+		m_sasi_lba &= ~31;
+		if (m_sasi_lba >= limit)
+			sasi_end(0x21);
+		else
+		{
+			if (!BIT(c[5], 5))
+				std::fill(std::begin(m_sasi_buf), std::end(m_sasi_buf), 0x6c);
+			data_out(3);
+		}
+		break;
+
 	case 0x08: // read
 	case 0x0a: // write
-		if (m_sasi_lba + m_sasi_blocks > m_hd_sectors)
+	case 0xe5: // read long: data and the 4 ECC bytes
+	case 0xe6: // write long: the host gives the ECC bytes
+		m_sasi_len = (c[0] & 0xf0) == 0xe0 ? 260 : 256;
+		if (m_sasi_lba + m_sasi_blocks > limit)
 			sasi_end(0x21);
-		else if (c[0] == 0x0a)
-		{
-			m_sasi_len = 256;
+		else if (c[0] == 0x0a || c[0] == 0xe6)
 			m_sasi_phase = SASI_DATA_OUT;
-		}
 		else if (sasi_sector(false))
-		{
-			m_sasi_len = 256;
 			m_sasi_phase = SASI_DATA_IN;
+		break;
+
+	case 0x09: // read verify: read and check, nothing goes to the host
+		if (m_sasi_lba + m_sasi_blocks > limit)
+		{
+			sasi_end(0x21);
+			break;
 		}
+		for ( ; ; m_sasi_lba++)
+		{
+			if (!sasi_sector(false))
+				return;
+			if (m_sasi_pending || !--m_sasi_blocks)
+				break;
+		}
+		sasi_end(m_sasi_pending);
+		break;
+
+	case 0xe7: // retry statistics: no retries happen here
+		std::fill(std::begin(m_sasi_aux), std::end(m_sasi_aux), 0);
+		data_in(8);
 		break;
 
 	default:
@@ -746,20 +908,172 @@ void s10_state::sasi_command()
 
 bool s10_state::sasi_sector(bool write)
 {
-	if (write ? m_hdd->write(m_sasi_lba, m_sasi_buf) : m_hdd->read(m_sasi_lba, m_sasi_buf))
+	u32 lba = m_sasi_lba;
+	u32 const t = m_sasi_trk[lba >> 5];
+	u8 err = 0;
+	if (t & TRK_ALT)
+		err = 0x1c; // direct access to an alternate track
+	else if (t & TRK_BAD)
+		err = 0x19; // track flagged bad
+	else if (t & TRK_MAPPED)
+	{
+		if (m_sasi_trk[t & 0xffff] & TRK_ALT)
+			lba = (t & 0xffff) << 5 | (lba & 31);
+		else
+			err = 0x1e; // assigned alternate track not found
+	}
+	if (err)
+	{
+		sasi_end(err);
+		return false;
+	}
+	if (write)
+	{
+		if (!m_hdd->write(lba, m_sasi_buf))
+		{
+			sasi_end(0x14); // sector not found
+			return false;
+		}
+		u32 const ecc = get_u32be(&m_sasi_buf[256]);
+		sasi_ecc_set(lba, m_sasi_cmd[0] == 0xe6 && ecc != sasi_ecc(m_sasi_buf), ecc);
 		return true;
-	sasi_end(0x14); // sector not found
-	return false;
+	}
+	if (!m_hdd->read(lba, m_sasi_buf))
+	{
+		sasi_end(0x14);
+		return false;
+	}
+	int const slot = sasi_ecc_slot(lba);
+	if (m_sasi_cmd[0] == 0xe5) // read long: no correction
+	{
+		put_u32be(&m_sasi_buf[256], slot >= 0 ? m_ecc_val[slot] : sasi_ecc(m_sasi_buf));
+		return true;
+	}
+	if (slot < 0)
+		return true;
+	u8 const ecc_err = sasi_ecc_check(lba);
+	if (ecc_err == 0x11)
+	{
+		sasi_end(ecc_err); // uncorrectable: nothing is sent, the buffer keeps the data
+		return false;
+	}
+	if (ecc_err)
+	{
+		m_sasi_pending = ecc_err; // corrected: this sector goes, then the command ends
+		m_sasi_blocks = 1;
+	}
+	return true;
+}
+
+// 32 bit data field ECC. The S1410A manual does not give the polynomial; this
+// one (x^32+x^28+x^26+x^19+x^17+x^10+x^6+x^2+1) is a guess. Programs only see
+// the 4 bytes through read long and write long.
+u32 s10_state::sasi_ecc(u8 const *data)
+{
+	u32 r = 0;
+	for (int i = 0; i < 256; i++)
+	{
+		r ^= u32(data[i]) << 24;
+		for (int b = 0; b < 8; b++)
+			r = (r << 1) ^ (BIT(r, 31) ? 0x140a0445 : 0);
+	}
+	return r;
+}
+
+int s10_state::sasi_ecc_slot(u32 lba) const
+{
+	for (unsigned i = 0; i < ECC_SLOTS; i++)
+		if (m_ecc_used[i] && m_ecc_lba[i] == lba)
+			return i;
+	return -1;
+}
+
+void s10_state::sasi_ecc_set(u32 lba, bool bad, u32 ecc)
+{
+	int slot = sasi_ecc_slot(lba);
+	if (!bad)
+	{
+		if (slot >= 0)
+			m_ecc_used[slot] = 0;
+		return;
+	}
+	if (slot < 0)
+		for (unsigned i = 0; i < ECC_SLOTS && slot < 0; i++)
+			if (!m_ecc_used[i])
+				slot = i;
+	if (slot < 0)
+		slot = lba % ECC_SLOTS;
+	m_ecc_used[slot] = 1;
+	m_ecc_lba[slot] = lba;
+	m_ecc_val[slot] = ecc;
+}
+
+// Looks for one error burst no longer than the maximum ECC burst length of
+// the drive parameters across the 2048 data and 32 ECC bits; corrects it in
+// the buffer (18) or gives up (11).
+u8 s10_state::sasi_ecc_check(u32 lba)
+{
+	int const slot = sasi_ecc_slot(lba);
+	u32 const syndrome = sasi_ecc(m_sasi_buf) ^ m_ecc_val[slot];
+	if (!syndrome)
+		return 0;
+	if (!m_ecc_syn)
+	{
+		m_ecc_syn = std::make_unique<u32[]>(2080);
+		u8 unit[256]{};
+		for (int i = 0; i < 2048; i++)
+		{
+			unit[i >> 3] = 0x80 >> (i & 7);
+			m_ecc_syn[i] = sasi_ecc(unit);
+			unit[i >> 3] = 0;
+		}
+		for (int i = 0; i < 32; i++)
+			m_ecc_syn[2048 + i] = 0x80000000U >> i;
+	}
+	int const maxlen = std::clamp<int>(m_sasi_params[7] & 0x0f, 1, 15);
+	for (int start = 0; start < 2080; start++)
+	{
+		int const len = std::min(maxlen, 2080 - start);
+		// every pattern with its first bit set, in Gray code order
+		u32 acc = m_ecc_syn[start];
+		for (u32 n = 1; ; n++)
+		{
+			if (acc == syndrome)
+			{
+				u32 const pattern = 1 | (((n - 1) ^ ((n - 1) >> 1)) << 1);
+				int last = 0;
+				for (int k = 0; k < len; k++)
+					if (BIT(pattern, k))
+					{
+						last = k;
+						if (start + k < 2048)
+							m_sasi_buf[(start + k) >> 3] ^= 0x80 >> ((start + k) & 7);
+					}
+				m_sasi_burst = last + 1;
+				return 0x18;
+			}
+			if (n >= (1U << (len - 1)))
+				break;
+			int flip = 0;
+			while (!BIT(n, flip))
+				flip++;
+			acc ^= m_ecc_syn[start + 1 + flip];
+		}
+	}
+	return 0x11;
 }
 
 void s10_state::sasi_end(u8 sense)
 {
 	u8 const op = m_sasi_cmd[0];
 	if (op != 0x03)
-		m_sasi_sense = sense | ((op >= 0x04 && op <= 0x0b) ? 0x80 : 0);
+		m_sasi_sense = sense | ((op >= 0x04 && op <= 0x0e && op != 0x0c && op != 0x0d) ? 0x80 : 0);
 	m_sasi_status = (m_sasi_cmd[1] & 0x20) | (sense ? 0x02 : 0);
 	m_sasi_phase = SASI_STATUS;
+	m_sasi_done = machine().time() + attotime::from_msec(1);
 }
+
+
 
 
 // Display (high level: walks the video display table like the DMA does)
@@ -770,7 +1084,7 @@ void s10_state::sasi_end(u8 sense)
 // Line data: below A0 characters (80-9F show glyphs 00-1F of the half), A0-BF
 // not decoded, C0 ends the line, Dx selects the font (bit 2 = upper 128
 // glyphs, bit 0 = graphics), Ex sets attributes for what follows (bit 0
-// reverse, 1 underline, 2 blink, 3 bold); in the line header Fx means double
+// reverse, 1 underline, 2 blink: swaps reverse, 3 bold); in the line header Fx means double
 // width. Cursor byte: below 80 the cursor is on character 7D minus it.
 // Raster control: 16 minus the low nibble is the number of scans of the row.
 // Chargen control: low nibble minus 8 is the first glyph row (wraps at 16);
@@ -817,9 +1131,10 @@ void s10_state::draw_line(bitmap_ind16 &bitmap, const rectangle &cliprect, u16 l
 			}
 			if (BIT(attr, 1) && gr == 10)
 				mask = 0x3ff;
-			if (BIT(attr, 2) && blink_off)
-				mask = 0;
-			if (BIT(attr, 0))
+			// blink swaps reverse video on and off rather than hiding the text:
+			// BB/M 9.3D prints its configuration lines blinking, reversed and
+			// underlined, and a photo of a real S/10 shows them as plain text
+			if (BIT(attr, 0) != (BIT(attr, 2) && blink_off))
 				mask ^= 0x3ff;
 			if (col == ccol && (!ucursor || gr == 10))
 				mask ^= 0x3ff;
@@ -856,9 +1171,11 @@ void s10_state::draw_line(bitmap_ind16 &bitmap, const rectangle &cliprect, u16 l
 
 u32 s10_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
+	// green phosphor, with the hue of a photo of a real S/10 screen (31, 232, 180)
+	auto green = [] (int l) { return rgb_t(l * 31 / 232, l, l * 180 / 232); };
 	int const level = 0x50 + 0x18 * (m_ctl & 7);
-	m_palette->set_pen_color(1, rgb_t(level, level, level));
-	m_palette->set_pen_color(2, rgb_t(std::min(level + 0x40, 0xff), std::min(level + 0x40, 0xff), std::min(level + 0x40, 0xff)));
+	m_palette->set_pen_color(1, green(level));
+	m_palette->set_pen_color(2, green(std::min(level + 0x40, 0xff)));
 	bitmap.fill(BIT(m_ctl, 6) ? 1 : 0, cliprect);
 	auto rd = [this] (u16 a) { return m_avp_ram[a]; };
 	auto rd16 = [&rd] (u16 a) { return u16(rd(a) | (rd(a + 1) << 8)); };
@@ -1076,6 +1393,16 @@ void s10_state::machine_start()
 	save_item(NAME(m_sasi_blocks));
 	save_item(NAME(m_sasi_status));
 	save_item(NAME(m_sasi_sense));
+	save_item(NAME(m_sasi_aux));
+	save_item(NAME(m_sasi_params));
+	save_item(NAME(m_sasi_limit));
+	save_item(NAME(m_sasi_trk));
+	save_item(NAME(m_sasi_pending));
+	save_item(NAME(m_sasi_burst));
+	save_item(NAME(m_ecc_lba));
+	save_item(NAME(m_ecc_val));
+	save_item(NAME(m_ecc_used));
+	save_item(NAME(m_sasi_done));
 
 	m_kbd_scan_timer = timer_alloc(FUNC(s10_state::kbd_scan), this);
 	m_kbd_scan_timer->adjust(attotime::from_hz(100), 0, attotime::from_hz(100));
@@ -1095,6 +1422,7 @@ void s10_state::machine_reset()
 	m_pio_b = 0;
 	m_sasi_phase = SASI_FREE;
 	m_sasi_sense = 0;
+	sasi_set_params(SASI_DEFAULT_PARAMS);
 }
 
 

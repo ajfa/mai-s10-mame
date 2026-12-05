@@ -7,6 +7,13 @@ terminal (AVP board) and one running the floppy controller and the operating sys
 It boots the original ImageDisk images of CP/M 2.2 (`S10 CP/M 2.2 v.01/83`), BB/M 9.2A and BB/M 9.3D;
 9.3D runs with the hard disk. Built and tested on MAME 0.289, for Linux and Windows.
 
+## Thanks
+
+To Armin Diehl, who dumped the ROMs, wrote down how the machine works and answered questions along the
+way; the disk image sets carry his and Dave Dunfield's names. This driver would not exist without his
+work. His S/10 page: [ardiehl.de/basicfour](http://www.ardiehl.de/basicfour/mais10/index.html); the
+disk images: [S10_BBMCPM.zip](http://www.basicfour.de/download/mais10/S10_BBMCPM.zip).
+
 ## What works
 
 - The AVP boot ROM loading the terminal personality (.TRM) from the AFC through the 32 bit port.
@@ -15,19 +22,22 @@ It boots the original ImageDisk images of CP/M 2.2 (`S10 CP/M 2.2 v.01/83`), BB/
 - Keyboard with the S/10 key codes, PF1 to PF16, cursor keys and auxiliary keypad; bell.
 - NVR, with a built-in default set to Line.
 - FD1793 and two 5.25" 96 tpi drives.
-- The hard disk: the PIO interface board and a SASI controller that answers like a Xebec S1410,
-  written at high level into the driver (no controller ROM needed). It is only there when `-hard` mounts
-  an image.
+- The hard disk: the PIO interface board and a Xebec S1410A SASI controller, written at high level into
+  the driver (no controller ROM needed): drive parameters, format with the host's data pattern, bad and
+  alternate tracks, read and write long with ECC correction, and the S1410A error codes. MAI's own hard
+  disk program (84005, on HDDFMT.IMG) formats the disk and passes all its disk and service tests. The
+  board is only there when `-hard` mounts an image.
 
 Missing: the 132 column mode, a key for Line/Local and the function mode keys, the serial ports and the
-printer. The bell pitch is a guess.
+printer. The bell pitch is a guess. The hard disk has no seek or rotation time, and its ECC polynomial and
+a few bits of the PIO board are deduced, not documented; `docs/hardware.md` says which.
 
 ## Layout
 
     src/mame/mai/s10.cpp   the driver
     patches/               two small changes to MAME 0.289 (z80ctc, ui skip_warnings)
     build/                 Linux build, and the Windows build (MSYS2 gcc driven from WSL)
-    pack/                  launchers, README, ui.ini, the initialized BB/M 9.3D hard disk and its NVR
+    pack/                  launchers, README, ui.ini, the BB/M 9.3D hard disk (MAI formatted) and its NVR
     tools/                 headless runner, Lua probes, Z80 disassembler, IMD and CP/M disk tools,
                            pack builder and the gates that test a pack zip
     docs/hardware.md       what was measured about the machine
@@ -50,13 +60,15 @@ patches and builds the `s10` subtarget without the Qt debugger. For Windows:
 ROMs `012560_a0.bin` (AVP) and `012640_a0.bin` (AFC) go in `roms/s10/`. Then for example
 
     ./s10 s10 -rompath roms -window -flop1 MAI4CPM.IMD
-    ./s10 s10 -rompath roms -window -flop1 MAI4BBM2.IMD -flop2 MAI4BBM1.IMD -hard bbm93-harddisk.hd
+    ./s10 s10 -rompath roms -window -flop1 MAI4BBM2-READY.IMD -flop2 MAI4BBM1.IMD -hard bbm93-harddisk.hd
 
 BB/M 9.3D talks to the terminal in 7270 mode, so it needs `pack/harddisk/nvram-7270` copied to
 `nvram/s10/nvram`; CP/M and BB/M 9.2A use the default (ANSI). The hard disk image in
-`pack/harddisk/bbm93-harddisk.7z` has the two BB/M discs (HARD0 and HARD1) defined and empty; at boot
-9.3D stops with `!ERROR=12` at `START 42,"MENU"` (there is no MENU on the empty disc), and
-`START 42,"***"` with MAI4BBM1 in drive 2 opens the utilities. `pack/README.txt` has the details.
+`pack/harddisk/bbm93-harddisk.7z` was formatted with MAI's program and has the two BB/M discs (HARD0
+and HARD1) defined and empty. The boot disk MAI4BBM2 ends its start program with `START 42,"MENU"`, a
+line the site that used it added for its own menu; `tools/make-ready-bootdisk.sh` makes a copy without
+that line (with BB/M itself), which boots to READY like a fresh boot disk. `START 42,"***"` with MAI4BBM1
+in drive 2 opens the utilities. `pack/README.txt` has the details.
 
 Headless, with the screen decoded to text:
 
@@ -70,6 +82,8 @@ Headless, with the screen decoded to text:
 - [Service manual BFISD 8072](https://bitsavers.org/pdf/mai/BFISD8072PA_MAI_Basic_Four_System_S-10_Office_Display_Terminal_4398_Service_Manual_Apr1983.pdf)
   on bitsavers: block diagrams, the AFC and AVP boards, and section VII on the hard disk and its SASI
   controller.
+- [Xebec S1410A manual 104478B](https://bitsavers.org/pdf/xebec/Xebec_S1410/104478B_S1410A_Feb84.pdf),
+  the controller's commands, error codes, alternate tracks and ECC.
 - [Model 7270 service manual](https://bitsavers.org/pdf/mai/BFISD8046_Model_7270_Video_Display_Terminal_ServiceManual_1980.pdf),
   the terminal that BB/M 9.3D expects.
 - [Armin Diehl's S/10 page](http://www.ardiehl.de/basicfour/mais10/index.html): pictures, the

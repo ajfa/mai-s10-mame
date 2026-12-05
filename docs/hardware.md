@@ -60,30 +60,57 @@ with an NVR that has the bit set (pack/harddisk/nvram-7270).
 
 Section VII of the manual: an interface board that plugs into the Z80
 socket of the AFC, with a Z80 PIO at ports 80-83 in front of a SASI
-controller that behaves like a Xebec S1410 (6 byte command block, 256
-byte sectors, two completion bytes, 4 sense bytes). How the PIO is used
-comes from the 9.3D driver code: port 80 is the data bus, port 81 has
-BUSY (bit 0), REQ (1), C/D (5) and I/O (6) as inputs and SEL (bit 4) as
-output. Bit 3 as MSG and bit 2 as RST are guesses. BB/M moves the blocks
-with OTIR/INIR and never checks REQ in between, so the board must hold
-the Z80 in WAIT; in the driver the controller simply answers at once. It
-is a high level controller written into the driver, so the Xebec ROM is
-not needed. The board is only there when a hard disk image is mounted
+controller. Port 80 is the data bus. Port 81 has BUSY (bit 0), REQ (1),
+MSG (3), C/D (5) and I/O (6) as inputs and RST (2) and SEL (4) as
+outputs; the names are the ones MAI's own hard disk program gives them
+(it calls REQ OREADY and I/O IREADY). BB/M moves the blocks with
+OTIR/INIR and never checks REQ in between, so the board must hold the Z80
+in WAIT; in the driver the data port always answers at once.
+
+The controller is a Xebec S1410A. The service manual describes the plain
+S1410, but MAI's formatter also uses WRITE and READ SECTOR BUFFER (0F,
+10) and FORMAT ALTERNATE TRACK (0E), which are only in the S1410A manual
+(Xebec 104478B, February 1984, on bitsavers). The driver follows that
+manual: drive parameters (153 x 4 at power up and after RST; the drive is
+only as big as the parameters the host sends), format data (6C, or the
+sector buffer when bit 5 of the control byte is set), bad and alternate
+tracks, CHECK TRACK FORMAT with the interleave, READ VERIFY, READ LONG and
+WRITE LONG with ECC correction of bursts up to the length the host sets,
+and the error codes. It is written into the driver, so the Xebec ROM is
+not needed, and it is only there when a hard disk image is mounted
 (-hard), so the floppy systems see the same machine as before.
 
-BB/M sends 321 cylinders, 4 heads, 32 sectors. Sector 1 of the 9.3D boot
-disk holds the disc table: disc 0 starts at sector 300h and disc 1 at
-51C0h, 4EC0h sectors each, discs 2 and 3 are the floppies. The table ends
-at A0E0h, 96 sectors past 321 x 4 x 32, so the image is A0E0h sectors
-(10,543,104 bytes, raw).
+Where the documents say nothing, these are my choices:
 
-On a blank image 9.3D stops with !ERROR=6 (no directory on disc 0). The
-directories were made with BB/M itself: DISABLE 0 and 1, LOAD "*_DDD" (the
-DISK DIRECTORY DEFINER on MAI4BBM1), its ENTER line replaced by the
-values (disc number, HARD0 or HARD1, "NEW", 200 entries) and its CALL
-"*_CFS" by the size that routine works out (28 sectors), then RUN. The
-names HARD0 and HARD1 are mine. There is also HDDFMT.IMG ("BB/M Harddisk
-formatter") in the CP/M set; it was not tried.
+- The ECC polynomial, x^32+x^28+x^26+x^19+x^17+x^10+x^6+x^2+1. Programs
+  only see the 4 bytes through READ LONG and WRITE LONG.
+- 1 ms between the last command byte and the status phase.
+- Bit 3 (MSG) is set in the status and message phases, bit 1 is set
+  while SEL is held and no controller answers, and port 80 reads 0 with
+  the bus free. MAI's diagnostic needs exactly that; I have no schematic
+  of the board.
+- Bad and alternate track marks and ECC errors live in the ID fields of a
+  real disk. A raw image only holds the data, so here they last until
+  MAME exits.
+
+The image was made the way a site would have done it. HDDFMT.IMG in the
+CP/M set is "84005 HARD DISK DIAGNOSTIC PROGRAM REVISION B01", a FORTH
+program with a format utility and a diagnostic. Its PRIMARY FULL SURFACE
+CERTIFICATION (10 MB, 5 patterns) ran clean on a blank image: it sends
+321 cylinders and 4 heads, writes its fault map on track 0 and leaves
+E5E5 in every sector. Its diagnostic passes all 10 disk tests and all 7
+service tests with no errors. Then the BB/M discs were defined with BB/M
+itself: DISABLE 0 and 1, LOAD "*_DDD" (the DISK DIRECTORY DEFINER on
+MAI4BBM1), its ENTER line replaced by the values (disc number, HARD0 or
+HARD1, "NEW", 200 entries) and its CALL "*_CFS" by the size that routine
+works out (28 sectors), then RUN. The names HARD0 and HARD1 are mine.
+
+The image is 321 x 4 x 32 sectors of 256 bytes (10,518,528 bytes, raw).
+The disc table in sector 1 of the 9.3D boot disk puts disc 0 at sector
+300h (cylinder 6, after the formatter's area) and disc 1 at 51C0h, 4EC0h
+sectors each, with discs 2 and 3 the floppies. It ends at A0E0h, 96
+sectors past the end of the drive; BB/M would only reach them with HARD1
+full.
 
 ## Known gaps
 
@@ -92,4 +119,5 @@ formatter") in the CP/M set; it was not tried.
   style, smooth scroll) are not mapped.
 - Serial ports and printer are not connected.
 - The bell pitch is a guess (1 kHz).
-- The hard disk has no timing and no "unformatted" state.
+- The hard disk has no seek or rotation time, and a track that was not
+  formatted while MAME runs reads like a formatted one.
