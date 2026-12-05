@@ -1,0 +1,86 @@
+# MAI Basic Four System S/10 in MAME
+
+A MAME driver for the MAI Basic Four System S/10 (1983): the Office Display Terminal with the Advanced
+Floppy Controller board and, as an option, the 10 MB hard disk. Two Z80s at 4.608 MHz, one running the
+terminal (AVP board) and one running the floppy controller and the operating system (AFC board).
+
+It boots the original ImageDisk images of CP/M 2.2 (`S10 CP/M 2.2 v.01/83`), BB/M 9.2A and BB/M 9.3D;
+9.3D runs with the hard disk. Built and tested on MAME 0.289, for Linux and Windows.
+
+## What works
+
+- The AVP boot ROM loading the terminal personality (.TRM) from the AFC through the 32 bit port.
+- Display from the video display table: the font the .TRM loads, half dot shift, reverse, underline,
+  blink, bold, double width and height, line drawing, intensity, block or underline cursor, status line.
+- Keyboard with the S/10 key codes, PF1 to PF16, cursor keys and auxiliary keypad; bell.
+- NVR, with a built-in default set to Line.
+- FD1793 and two 5.25" 96 tpi drives.
+- The hard disk: the PIO interface board and a SASI controller that answers like a Xebec S1410,
+  written at high level into the driver (no controller ROM needed). It is only there when `-hard` mounts
+  an image.
+
+Missing: the 132 column mode, a key for Line/Local and the function mode keys, the serial ports and the
+printer. The bell pitch is a guess.
+
+## Layout
+
+    src/mame/mai/s10.cpp   the driver
+    patches/               two small changes to MAME 0.289 (z80ctc, ui skip_warnings)
+    build/                 Linux build, and the Windows build (MSYS2 gcc driven from WSL)
+    pack/                  launchers, README, ui.ini, the initialized BB/M 9.3D hard disk and its NVR
+    tools/                 headless runner, Lua probes, Z80 disassembler, IMD and CP/M disk tools,
+                           pack builder and the gates that test a pack zip
+    docs/hardware.md       what was measured about the machine
+
+## Building
+
+    MAME_DIR=/path/to/mame bash build/build-linux.sh
+
+The tree must be a MAME 0.289 checkout. The script copies the driver, adds it to `mame.lst`, applies the
+patches and builds the `s10` subtarget without the Qt debugger. For Windows:
+
+    MAME_DIR=/path/to/mame WIN_TREE=/mnt/c/build/mame bash build/copy-tree.sh
+    bash build/win-gen.sh /c/build/mame          # in an MSYS2 MINGW64 shell
+    bash build/win-make.sh /mnt/c/build/mame 2   # in WSL
+
+`s10.exe` needs only the DLLs Windows already has.
+
+## Running
+
+ROMs `012560_a0.bin` (AVP) and `012640_a0.bin` (AFC) go in `roms/s10/`. Then for example
+
+    ./s10 s10 -rompath roms -window -flop1 MAI4CPM.IMD
+    ./s10 s10 -rompath roms -window -flop1 MAI4BBM2.IMD -flop2 MAI4BBM1.IMD -hard bbm93-harddisk.hd
+
+BB/M 9.3D talks to the terminal in 7270 mode, so it needs `pack/harddisk/nvram-7270` copied to
+`nvram/s10/nvram`; CP/M and BB/M 9.2A use the default (ANSI). The hard disk image in
+`pack/harddisk/bbm93-harddisk.7z` has the two BB/M discs (HARD0 and HARD1) defined and empty; at boot
+9.3D stops with `!ERROR=12` at `START 42,"MENU"` (there is no MENU on the empty disc), and
+`START 42,"***"` with MAI4BBM1 in drive 2 opens the utilities. `pack/README.txt` has the details.
+
+Headless, with the screen decoded to text:
+
+    MAME=/path/to/s10 S10_ROMS=roms S10_DISKS=disks bash tools/run.sh 40 MAI4CPM.IMD
+
+`tools/make-pack.sh` builds the Windows and Linux pack zip, and `tools/gate-linux.sh` and
+`tools/gate-win.ps1` unzip it in a fresh folder and run each launcher as shipped.
+
+## Where to look
+
+- [Service manual BFISD 8072](https://bitsavers.org/pdf/mai/BFISD8072PA_MAI_Basic_Four_System_S-10_Office_Display_Terminal_4398_Service_Manual_Apr1983.pdf)
+  on bitsavers: block diagrams, the AFC and AVP boards, and section VII on the hard disk and its SASI
+  controller.
+- [Model 7270 service manual](https://bitsavers.org/pdf/mai/BFISD8046_Model_7270_Video_Display_Terminal_ServiceManual_1980.pdf),
+  the terminal that BB/M 9.3D expects.
+- [Armin Diehl's S/10 page](http://www.ardiehl.de/basicfour/mais10/index.html): pictures, the
+  disassembly of the floppy load ROM and of the BB/M and CP/M loaders. The ROM dumps used here come
+  from him; the ImageDisk sets carry his and Dave Dunfield's names.
+
+## License
+
+BSD-3-Clause, the license of MAME drivers; see `LICENSE`. No ROMs or MAI software are included; see
+`NOTICE.md`.
+
+## AI assistance
+
+Written with Claude Opus 5.5 (model claude-opus-5-5, Anthropic) through Claude Code.

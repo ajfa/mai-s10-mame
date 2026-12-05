@@ -1,0 +1,11 @@
+--- a/src/frontend/mame/ui/ui.cpp
++++ b/src/frontend/mame/ui/ui.cpp
+@@ -656,7 +656,7 @@
+ 	const int maxstate = 3;
+ 	int const str = machine().options().seconds_to_run();
+ 	bool show_gameinfo = !machine().options().skip_gameinfo();
+-	bool show_warnings = true;
++	bool show_warnings = !options().skip_warnings();
+ 	bool video_none = strcmp(downcast<osd_options &>(machine().options()).video(), OSDOPTVAL_NONE) == 0;
+ 
+ 	// disable everything if we are using -str for 300 or fewer seconds, or if we're the empty driver,

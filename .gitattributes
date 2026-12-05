@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+pack/README.txt text eol=crlf
+*.7z -text
+*.bin -text
+*.imd -text
+*.IMD -text
+*.png -text
+*.zip -text
+pack/harddisk/nvram-7270 -text

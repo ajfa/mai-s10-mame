@@ -1,0 +1,26 @@
+diff --git a/src/devices/machine/z80ctc.cpp b/src/devices/machine/z80ctc.cpp
+index 1ee73a25..9360d7f6 100644
+--- a/src/devices/machine/z80ctc.cpp
++++ b/src/devices/machine/z80ctc.cpp
+@@ -408,7 +408,7 @@ void z80ctc_channel_device::write(u8 data)
+ 		else
+ 		{
+ 			m_mode |= WAITING_FOR_TRIG;
+-			m_timer->adjust(clocks_to_attotime(1));
++			m_timer->adjust(attotime::never);
+ 		}
+ 
+ 		// also set the down counter in case we're clocking externally
+@@ -443,7 +443,11 @@ void z80ctc_channel_device::write(u8 data)
+ 			// remember the present count
+ 			m_down = read();
+ 			m_timer->adjust(attotime::never);
+-			// note that we don't clear the interrupt state here!
++			if (m_int_state & Z80_DAISY_INT)
++			{
++				m_int_state &= ~Z80_DAISY_INT;
++				m_device->interrupt_check();
++			}
+ 		}
+ 
+ 		// set the new mode
