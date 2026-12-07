@@ -390,7 +390,9 @@ void s10_state::dma_frame()
 // 90-9F PF1-PF16, E0-E3 cursor left/right/up/down, E8/E9 clear
 // screen/foreground, B0-BE keypad, A0
 // keypad Return, 88/8A Caps Lock on/off (the keyboard itself shifts letters),
-// 86 repeat while a key is held.
+// 86 repeat while a key is held, 85/84 FUNCTION pressed/released (the terminal
+// program sets its FUNCTION flag on 85 and looks the next keys up in its
+// FUNCTION table: keypad editing, scrolling, CTRL+S to save the setup...).
 
 struct s10_key { u8 normal, shifted; };
 
@@ -428,6 +430,9 @@ TIMER_CALLBACK_MEMBER(s10_state::kbd_scan)
 	bool const caps = BIT(mods, 4);
 	if (caps != BIT(m_key_state[7], 4))
 		kbd_push(caps ? 0x88 : 0x8a);
+	bool const func = BIT(mods, 5);
+	if (func != BIT(m_key_state[7], 5))
+		kbd_push(func ? 0x85 : 0x84);
 	m_key_state[7] = mods;
 
 	for (int row = 0; row < 7; row++)
@@ -513,7 +518,11 @@ void s10_state::afc_port_w(offs_t offset, u8 data)
 
 u8 s10_state::afc_fdc_status_r()
 {
-	return (m_fdc_drq ? 0 : 0x80) | (m_fdc_irq ? 0x01 : 0);
+	// both active low (Armin Diehl's notes: NRDRQ, "0 = ready or IRQ"). Bit 7
+	// drops for DRQ or for the end of the command: MAI's CP/M FORMAT waits on
+	// it for every byte of a track and leaves when bit 0 shows the IRQ, and the
+	// BB/M read loops only end on a sector that is not found that way.
+	return ((m_fdc_drq || m_fdc_irq) ? 0 : 0x80) | (m_fdc_irq ? 0 : 0x01);
 }
 
 void s10_state::afc_latch_w(u8 data)
@@ -1353,7 +1362,8 @@ static INPUT_PORTS_START( s10 )
 	PORT_BIT(0x0004, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_LCONTROL) PORT_CHAR(UCHAR_SHIFT_2)
 	PORT_BIT(0x0008, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_RCONTROL)
 	PORT_BIT(0x0010, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_CAPSLOCK) PORT_TOGGLE PORT_NAME("Caps Lock")
-	PORT_BIT(0xffe0, IP_ACTIVE_HIGH, IPT_UNUSED)
+	PORT_BIT(0x0020, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_LALT) PORT_CODE(KEYCODE_RALT) PORT_NAME("Function")
+	PORT_BIT(0xffc0, IP_ACTIVE_HIGH, IPT_UNUSED)
 INPUT_PORTS_END
 
 

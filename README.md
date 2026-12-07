@@ -28,14 +28,14 @@ disk images: [S10_BBMCPM.zip](http://www.basicfour.de/download/mais10/S10_BBMCPM
   disk program (84005, on HDDFMT.IMG) formats the disk and passes all its disk and service tests. The
   board is only there when `-hard` mounts an image.
 
-Missing: the 132 column mode, a key for Line/Local and the function mode keys, the serial ports and the
-printer. The bell pitch is a guess. The hard disk has no seek or rotation time, and its ECC polynomial and
+Missing: the 132 column mode, the S/10 keys a PC keyboard does not have (FUNCTION is on Alt), the serial
+ports and the printer. The bell pitch is a guess. The hard disk has no seek or rotation time, and its ECC polynomial and
 a few bits of the PIO board are deduced, not documented; `docs/hardware.md` says which.
 
 ## Layout
 
     src/mame/mai/s10.cpp   the driver
-    patches/               two small changes to MAME 0.289 (z80ctc, ui skip_warnings)
+    patches/               three small changes to MAME 0.289 (z80ctc, wd_fdc, ui skip_warnings)
     build/                 Linux build, and the Windows build (MSYS2 gcc driven from WSL)
     pack/                  launchers, README, ui.ini, the BB/M 9.3D hard disk (MAI formatted) and its NVR
     tools/                 headless runner, Lua probes, Z80 disassembler, IMD and CP/M disk tools,

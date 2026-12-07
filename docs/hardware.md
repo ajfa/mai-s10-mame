@@ -56,6 +56,19 @@ CP/M and BB/M 9.2A use ANSI. BB/M 9.3D loads DISPLY.AFI and sends 7270
 codes (ESC : to clear, ESC = row col to position), so its launcher starts
 with an NVR that has the bit set (pack/harddisk/nvram-7270).
 
+## Floppy
+
+Port 10 has the FD1793 DRQ in bit 7 and its IRQ in bit 0, both active low,
+and bit 7 also drops when the command ends. MAI's CP/M FORMAT writes each
+track waiting on bit 7 for every byte and leaves when bit 0 shows the IRQ,
+and BB/M's read loops only end that way on a sector that is not found.
+The FD1793 IRQ also clocks AFC CTC channel 0: the CP/M BIOS uses a force
+interrupt on index pulses or ready to not ready as its motor timer. In
+MAME, deselecting the drive did not raise that interrupt, so the BIOS
+timer later went off in the middle of FORMAT and deselected the drive.
+Patch in patches/wd_fdc-deselect-ready.patch. With both, CP/M
+FORMAT and the BB/M FORMAT & INITIALIZE utility format blank disks.
+
 ## Hard disk
 
 Section VII of the manual: an interface board that plugs into the Z80
@@ -115,8 +128,9 @@ full.
 ## Known gaps
 
 - No 132 column mode (MAME shows it as imperfect graphics).
-- No key for Line/Local, and the function mode keys (brightness, cursor
-  style, smooth scroll) are not mapped.
+- The keys of the S/10 keyboard that a PC does not have (Line/Local, Insrt,
+  Prt, Cpy, brightness and the like) are not mapped: their codes are not
+  known. FUNCTION is on Alt: code 85 when pressed, 84 when released.
 - Serial ports and printer are not connected.
 - The bell pitch is a guess (1 kHz).
 - The hard disk has no seek or rotation time, and a track that was not

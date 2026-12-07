@@ -47,6 +47,11 @@ section 4 before closing.
   F9 / F10             clear screen / clear foreground
   numeric keypad       auxiliary keypad, keypad Enter = its Return
   Caps Lock            CAPS (lights CAPS on the status line)
+  Alt (either)         FUNCTION, held like a shift key: FUNCTION with the
+                       keypad edits (insert or delete character or line,
+                       erase to end), with the arrows scrolls or pages,
+                       and FUNCTION+CTRL+S saves the setup to the NVR
+                       ("Wait" for about 8 s; do not close MAME meanwhile)
 
 The keys go by position, as on a US keyboard. On a German keyboard that
 means the double quote is Shift+Ä, * is Shift+8, @ is Shift+2 and Y/Z are
@@ -152,6 +157,19 @@ Machine
     from the daisy chain and jumped into empty RAM. That showed up as a
     garbled DIR depending on when you typed.
 
+Floppy
+
+  Port 10 has the FD1793 DRQ in bit 7 and its IRQ in bit 0, both active low,
+  and bit 7 also drops when the command ends. MAI's CP/M FORMAT writes each
+  track waiting on bit 7 for every byte and leaves when bit 0 shows the IRQ,
+  and BB/M's read loops only end that way on a sector that is not found.
+  The FD1793 IRQ also clocks AFC CTC channel 0: the CP/M BIOS uses a force
+  interrupt on index pulses or ready to not ready as its motor timer. In
+  MAME, deselecting the drive did not raise that interrupt, so the BIOS
+  timer later went off in the middle of FORMAT and deselected the drive.
+  Patch in source/mame/patches/wd_fdc-deselect-ready.patch. With both, CP/M
+  FORMAT and the BB/M FORMAT & INITIALIZE utility format blank disks.
+
 Display
 
   Drawn from the video display table the AVP writes to ports F0/F1, the
@@ -172,7 +190,9 @@ Keyboard
   The real keyboard is a matrix scanner sending to the 8251 at 9.4 kHz / 16
   (about 590 baud), 8 bits odd parity. The driver does the same from a key
   table; the codes were found by feeding bytes into the .TRM keyboard
-  queue and watching what it did with them.
+  queue and watching what it did with them. FUNCTION is a shift key: the
+  terminal program sets its FUNCTION flag on code 85 and clears it on 84,
+  and while it is set looks the keys up in its FUNCTION table.
 
 NVR
 
@@ -243,8 +263,9 @@ Hard disk
 Known gaps
 
   - No 132 column mode (MAME shows it as imperfect graphics).
-  - No key for Line/Local, and the function mode keys (brightness, cursor
-    style, smooth scroll) are not mapped.
+  - The keys of the S/10 keyboard that a PC does not have (Line/Local,
+    Insrt, Prt, Cpy, brightness and the like) are not mapped: their codes
+    are not known. FUNCTION is there (Alt).
   - Serial ports and printer are not connected.
   - The bell pitch is a guess (1 kHz).
   - The hard disk has no seek or rotation time, and a track that was not

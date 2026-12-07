@@ -1,0 +1,20 @@
+diff --git a/src/devices/machine/wd_fdc.cpp b/src/devices/machine/wd_fdc.cpp
+index b1277d22..47eec8c2 100644
+--- a/src/devices/machine/wd_fdc.cpp
++++ b/src/devices/machine/wd_fdc.cpp
+@@ -1464,11 +1464,10 @@ void wd_fdc_device_base::ready_callback(floppy_image_device *floppy, int state)
+ {
+ 	ready_cb(state);
+ 
+-	// why is this even possible?
+-	if (!floppy)
+-		return;
+-
+-	live_sync();
++	// deselecting the drive (floppy == nullptr) drops ready too, and a
++	// force interrupt on ready to not ready has to see that
++	if (floppy)
++		live_sync();
+ 	if(!ready_hooked)
+ 		return;
+ 
