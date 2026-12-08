@@ -40,23 +40,35 @@ section 4 before closing.
 
   PC key               S/10 key
   letters, digits      the same
-  Esc                  Esc
-  Tab, Backspace       Tab, Backspace
+  Esc, Tab, Backspace  Esc, Tab, Backspace
   arrows               cursor keys
-  F1 to F8             PF1 to PF8, Shift+F1 to F8 = PF9 to PF16
-  F9 / F10             clear screen / clear foreground
-  numeric keypad       auxiliary keypad, keypad Enter = its Return
+  F1 to F12            PF1 to PF12
+  Insert Home PgUp     PF13 PF14 PF15
+  Delete End PgDn      PF16 PF17 PF18
+  numeric keypad       auxiliary keypad: + is its Tab, Enter its Return
+  keypad / and *       the two blank keys above the cursor keys; with
+                       FUNCTION they make the screen brighter or darker
+  < > (European        the < > key
+  keyboards)
   Caps Lock            CAPS (lights CAPS on the status line)
-  Alt (either)         FUNCTION, held like a shift key: FUNCTION with the
-                       keypad edits (insert or delete character or line,
-                       erase to end), with the arrows scrolls or pages,
-                       and FUNCTION+CTRL+S saves the setup to the NVR
-                       ("Wait" for about 8 s; do not close MAME meanwhile)
+  Alt (either)         FUNCTION, held like a shift key. With the top row
+                       it gives the functions printed on the key fronts
+                       (FUNCTION+5 shows the status line), with the keypad
+                       it edits (insert or delete character or line, erase
+                       to end), with the arrows it scrolls or pages, and
+                       FUNCTION+CTRL+S saves the setup to the NVR ("Wait"
+                       for about 8 s; do not close MAME meanwhile)
+
+I, II, III, IV and the blank keys left and right of the cursor keys have
+no PC key by default; MAME's menu can give them one (Tab, Input (this
+Machine)).
 
 The keys go by position, as on a US keyboard. On a German keyboard that
 means the double quote is Shift+Ä, * is Shift+8, @ is Shift+2 and Y/Z are
-swapped. Adding -natural to a launcher makes MAME map by character instead;
-that path was only tried with typed-in test input, not with a real keyboard.
+swapped. Adding -natural to a launcher makes MAME map by character instead.
+Under -natural the keypad types plain digits (MAME would otherwise send
+each keypad key twice) and FUNCTION does not work, because MAME then only
+passes characters and the keys it knows as special.
 
 
 2. What you should see
@@ -189,10 +201,12 @@ Keyboard
 
   The real keyboard is a matrix scanner sending to the 8251 at 9.4 kHz / 16
   (about 590 baud), 8 bits odd parity. The driver does the same from a key
-  table; the codes were found by feeding bytes into the .TRM keyboard
-  queue and watching what it did with them. FUNCTION is a shift key: the
-  terminal program sets its FUNCTION flag on code 85 and clears it on 84,
-  and while it is set looks the keys up in its FUNCTION table.
+  table with the codes Armin Diehl captured on the line of a real keyboard
+  (German, P/N 081972): one code per key alone, with Shift, with CTRL and
+  with FUNCTION, and codes of their own when Shift (8E/8D), CTRL (8C/8B)
+  and FUNCTION (85/84) are pressed and released. The terminal program
+  keeps its flags from those and looks keys up in its FUNCTION table while
+  that flag is set; FUNCTION with the top row sends D0 to DE.
 
 NVR
 
@@ -263,9 +277,8 @@ Hard disk
 Known gaps
 
   - No 132 column mode (MAME shows it as imperfect graphics).
-  - The keys of the S/10 keyboard that a PC does not have (Line/Local,
-    Insrt, Prt, Cpy, brightness and the like) are not mapped: their codes
-    are not known. FUNCTION is there (Alt).
+  - I, II, III, IV and the blank keys left and right of the cursor keys
+    have no PC key by default (they can be assigned in MAME's menu).
   - Serial ports and printer are not connected.
   - The bell pitch is a guess (1 kHz).
   - The hard disk has no seek or rotation time, and a track that was not

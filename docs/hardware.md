@@ -128,9 +128,9 @@ full.
 ## Known gaps
 
 - No 132 column mode (MAME shows it as imperfect graphics).
-- The keys of the S/10 keyboard that a PC does not have (Line/Local, Insrt,
-  Prt, Cpy, brightness and the like) are not mapped: their codes are not
-  known. FUNCTION is on Alt: code 85 when pressed, 84 when released.
+- I, II, III, IV and the blank keys left and right of the cursor keys have
+  no PC key by default (they can be assigned in MAME's menu). The key codes
+  are the ones Armin Diehl captured from a real keyboard; FUNCTION is on Alt.
 - Serial ports and printer are not connected.
 - The bell pitch is a guess (1 kHz).
 - The hard disk has no seek or rotation time, and a track that was not
