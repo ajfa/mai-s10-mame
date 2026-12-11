@@ -15,7 +15,7 @@ S=$TMP/mai-s10-mame
 mkdir -p "$S/windows" "$S/linux/lib" "$S/roms/s10" "$S/disks/harddisk" "$S/ini" "$S/source/mame/mai" "$S/source/mame/patches"
 (cd "$S" && python3 "$R/pack/make-launchers.py")
 cp "$R/pack/README.txt" "$S/"
-cp "$R/pack/ini/ui.ini" "$S/ini/"
+cp "$R/pack/ini/ui.ini" "$R/pack/ini/bbm92-keyboard.cfg" "$S/ini/"
 cp "$S10_EXE" "$S/windows/s10.exe"
 cp "$S10_BIN" "$S/linux/s10" && strip "$S/linux/s10"
 for l in libSDL2-2.0.so.0 libSDL2_ttf-2.0.so.0 libXss.so.1 libXxf86vm.so.1 libdecor-0.so.0; do

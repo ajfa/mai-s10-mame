@@ -51,7 +51,8 @@ section 4 before closing.
   < > (European        the < > key
   keyboards)
   Caps Lock            CAPS (lights CAPS on the status line)
-  Alt (either)         FUNCTION, held like a shift key. With the top row
+  Alt + F1 to F4       I, II, III, IV (CTL 1 to 4 in BB/M)
+  Alt (left)           FUNCTION, held like a shift key. With the top row
                        it gives the functions printed on the key fronts
                        (FUNCTION+5 shows the status line), with the keypad
                        it edits (insert or delete character or line, erase
@@ -59,16 +60,21 @@ section 4 before closing.
                        FUNCTION+CTRL+S saves the setup to the NVR ("Wait"
                        for about 8 s; do not close MAME meanwhile)
 
-I, II, III, IV and the blank keys left and right of the cursor keys have
-no PC key by default; MAME's menu can give them one (Tab, Input (this
-Machine)).
+On Linux the desktop may keep some of these for itself (Alt+F4 often closes
+the window). Turn that shortcut off there, or give I, II, III and IV other
+keys in MAME's menu (Scroll Lock, then Tab, Input Settings). The blank keys
+left and right of the cursor keys have no PC key by default.
+
+BB/M 9.2A is set to a different keyboard: its terminal program, from 1982,
+is for an older one that sends other codes for I to IV and the cursor keys.
+run-bbm-9.2a selects it; to boot 9.2A some other way, change "Keyboard" in
+MAME's menu (Machine Configuration).
 
 The keys go by position, as on a US keyboard. On a German keyboard that
 means the double quote is Shift+Ä, * is Shift+8, @ is Shift+2 and Y/Z are
 swapped. Adding -natural to a launcher makes MAME map by character instead.
-Under -natural the keypad types plain digits (MAME would otherwise send
-each keypad key twice) and FUNCTION does not work, because MAME then only
-passes characters and the keys it knows as special.
+Under -natural the keypad types plain characters, once each, with Num Lock
+on. FUNCTION works there with the left Alt only; the right one is AltGr.
 
 
 2. What you should see
@@ -206,7 +212,15 @@ Keyboard
   with FUNCTION, and codes of their own when Shift (8E/8D), CTRL (8C/8B)
   and FUNCTION (85/84) are pressed and released. The terminal program
   keeps its flags from those and looks keys up in its FUNCTION table while
-  that flag is set; FUNCTION with the top row sends D0 to DE.
+  that flag is set; FUNCTION with the top row sends D0 to DE. I to IV are
+  EA to ED. The terminal program drops them while FUNCTION is down, so for
+  Alt+F1 to F4 the driver releases FUNCTION, sends the key and presses it
+  again; with Shift also down it sends FUNCTION+PF1 to PF4 instead.
+
+  The terminal program of BB/M 9.2A ((c) 1982 Direct Inc.) has other key
+  tables: I to IV are A8, AA, AC and AE, left, right, up and down are EA,
+  E8, EC and EE, and nothing is expected from Shift and CTRL alone. I have
+  no such keyboard to compare with; this is read from the tables.
 
 NVR
 
@@ -277,8 +291,8 @@ Hard disk
 Known gaps
 
   - No 132 column mode (MAME shows it as imperfect graphics).
-  - I, II, III, IV and the blank keys left and right of the cursor keys
-    have no PC key by default (they can be assigned in MAME's menu).
+  - The blank keys left and right of the cursor keys have no PC key by
+    default (they can be assigned in MAME's menu).
   - Serial ports and printer are not connected.
   - The bell pitch is a guess (1 kHz).
   - The hard disk has no seek or rotation time, and a track that was not

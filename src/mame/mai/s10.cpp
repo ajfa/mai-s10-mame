@@ -83,6 +83,7 @@ public:
 		, m_avp_rom(*this, "avp")
 		, m_afc_rom(*this, "afc")
 		, m_keys(*this, "ROW%u", 0U)
+		, m_kbtype(*this, "KBTYPE")
 	{ }
 
 	void s10(machine_config &config) ATTR_COLD;
@@ -168,6 +169,7 @@ private:
 	required_region_ptr<u8> m_avp_rom;
 	required_region_ptr<u8> m_afc_rom;
 	required_ioport_array<8> m_keys;
+	required_ioport m_kbtype;
 	emu_timer *m_kbd_scan_timer = nullptr;
 	emu_timer *m_kbd_bit_timer = nullptr;
 
@@ -394,6 +396,13 @@ void s10_state::dma_frame()
 // the status line); the terminal program also looks the keypad, cursor and
 // CTRL+S up in its FUNCTION table while its flag is set. With both CTRL and
 // FUNCTION held the CTRL code is sent (FUNCTION+CTRL+S saves the setup).
+// I-IV end a BB/M input with CTL 1-4. FUNCTION with F1-F4 gives them too, for
+// want of PC keys: the terminal program drops them while its FUNCTION flag is
+// set, so FUNCTION is released and pressed again around the code (with Shift
+// also held the PF key goes out as it is).
+// The 1982 terminal program on the BB/M 9.2A disk is for an older keyboard:
+// per its tables I-IV are A8/AA/AC/AE, the cursor keys EA/E8/EC/EE, there are
+// no Shift and CTRL codes and FUNCTION does not change the top row.
 
 struct s10_key { u8 normal, shifted, ctrl, func; };
 
@@ -430,20 +439,38 @@ void s10_state::kbd_push(u8 code)
 		m_kbd_fifo[(m_kbd_head + m_kbd_count++) % std::size(m_kbd_fifo)] = code;
 }
 
+static u8 s10_old_key(u8 code)
+{
+	switch (code)
+	{
+	case 0xe0: return 0xea;
+	case 0xe1: return 0xe8;
+	case 0xe2: return 0xec;
+	case 0xe3: return 0xee;
+	case 0xea: return 0xa8;
+	case 0xeb: return 0xaa;
+	case 0xec: return 0xac;
+	case 0xed: return 0xae;
+	case 0xe4: case 0xe5: case 0xe6: case 0xe7: case 0xe8: case 0xe9: return 0;
+	default: return code;
+	}
+}
+
 TIMER_CALLBACK_MEMBER(s10_state::kbd_scan)
 {
+	bool const old = BIT(m_kbtype->read(), 0);
 	u16 const mods = m_keys[7]->read();
 	bool const shift = mods & 0x03;
 	bool const ctrl = mods & 0x0c;
 	bool const caps = BIT(mods, 4);
-	bool const func = BIT(mods, 5);
-	if (shift != bool(m_key_state[7] & 0x03))
+	bool const func = mods & 0x60;
+	if (!old && shift != bool(m_key_state[7] & 0x03))
 		kbd_push(shift ? 0x8e : 0x8d);
-	if (ctrl != bool(m_key_state[7] & 0x0c))
+	if (!old && ctrl != bool(m_key_state[7] & 0x0c))
 		kbd_push(ctrl ? 0x8c : 0x8b);
 	if (caps != BIT(m_key_state[7], 4))
 		kbd_push(caps ? 0x88 : 0x8a);
-	if (func != BIT(m_key_state[7], 5))
+	if (func != bool(m_key_state[7] & 0x60))
 		kbd_push(func ? 0x85 : 0x84);
 	m_key_state[7] = mods;
 
@@ -456,9 +483,19 @@ TIMER_CALLBACK_MEMBER(s10_state::kbd_scan)
 		{
 			if (!BIT(pressed, bit))
 				continue;
+			if (func && !shift && row == 4 && bit < 4)
+			{
+				kbd_push(0x84);
+				kbd_push(old ? s10_old_key(0xea + bit) : (0xea + bit));
+				kbd_push(0x85);
+				m_rpt_key = -1;
+				continue;
+			}
 			s10_key const &k = s10_keymap[row][bit];
-			u8 code = ctrl ? k.ctrl : func ? k.func : shift ? k.shifted : k.normal;
-			if (code == 0 && k.normal == 0)
+			u8 code = ctrl ? k.ctrl : (func && !old) ? k.func : shift ? k.shifted : k.normal;
+			if (old)
+				code = s10_old_key(code);
+			if (code == 0)
 				continue;
 			if (caps && code >= 'a' && code <= 'z')
 				code -= 0x20;
@@ -1348,9 +1385,9 @@ static INPUT_PORTS_START( s10 )
 	PORT_BIT(0x4000, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_PGUP) PORT_CHAR(UCHAR_MAMEKEY(PGUP)) PORT_NAME("PF15")
 	PORT_BIT(0x8000, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_DEL) PORT_CHAR(UCHAR_MAMEKEY(DEL)) PORT_NAME("PF16")
 
-	// The keypad has no PORT_CHAR: with -natural MAME posts a keypad key both
-	// as the key and as the character the host types for it, so each one
-	// arrived twice. Under -natural the keypad types the digits.
+	// With -natural MAME posts a keypad key both as the key and as the
+	// character the host types for it. The key goes to a port nobody reads
+	// (NATPAD), so only the character arrives.
 	PORT_START("ROW5")
 	PORT_BIT(0x0001, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_UP) PORT_CHAR(UCHAR_MAMEKEY(UP))
 	PORT_BIT(0x0002, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_DOWN) PORT_CHAR(UCHAR_MAMEKEY(DOWN))
@@ -1378,10 +1415,10 @@ static INPUT_PORTS_START( s10 )
 	PORT_BIT(0x0020, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_ASTERISK) PORT_NAME("Blank (upper right of cursor keys)")
 	PORT_BIT(0x0040, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_NAME("Blank (left of cursor keys)")
 	PORT_BIT(0x0080, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_NAME("Blank (right of cursor keys)")
-	PORT_BIT(0x0100, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_NAME("I")
-	PORT_BIT(0x0200, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_NAME("II")
-	PORT_BIT(0x0400, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_NAME("III")
-	PORT_BIT(0x0800, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_NAME("IV")
+	PORT_BIT(0x0100, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("I (or Function+F1)")
+	PORT_BIT(0x0200, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("II (or Function+F2)")
+	PORT_BIT(0x0400, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("III (or Function+F3)")
+	PORT_BIT(0x0800, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("IV (or Function+F4)")
 	PORT_BIT(0xf000, IP_ACTIVE_HIGH, IPT_UNUSED)
 
 	PORT_START("ROW7")
@@ -1390,8 +1427,30 @@ static INPUT_PORTS_START( s10 )
 	PORT_BIT(0x0004, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_LCONTROL) PORT_CHAR(UCHAR_SHIFT_2)
 	PORT_BIT(0x0008, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_RCONTROL)
 	PORT_BIT(0x0010, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_CAPSLOCK) PORT_TOGGLE PORT_NAME("Caps Lock")
-	PORT_BIT(0x0020, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_LALT) PORT_CODE(KEYCODE_RALT) PORT_NAME("Function")
-	PORT_BIT(0xffc0, IP_ACTIVE_HIGH, IPT_UNUSED)
+	PORT_BIT(0x0020, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CODE(KEYCODE_RALT) PORT_NAME("Function (right)")
+	// not IPT_KEYBOARD, so that it also works with -natural (right Alt stays out there: it is AltGr)
+	PORT_BIT(0x0040, IP_ACTIVE_HIGH, IPT_OTHER) PORT_CODE(KEYCODE_LALT) PORT_NAME("Function")
+	PORT_BIT(0xff80, IP_ACTIVE_HIGH, IPT_UNUSED)
+
+	PORT_START("NATPAD")
+	PORT_BIT(0x0001, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(0_PAD)) PORT_NAME("(not used) keypad 0")
+	PORT_BIT(0x0002, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(1_PAD)) PORT_NAME("(not used) keypad 1")
+	PORT_BIT(0x0004, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(2_PAD)) PORT_NAME("(not used) keypad 2")
+	PORT_BIT(0x0008, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(3_PAD)) PORT_NAME("(not used) keypad 3")
+	PORT_BIT(0x0010, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(4_PAD)) PORT_NAME("(not used) keypad 4")
+	PORT_BIT(0x0020, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(5_PAD)) PORT_NAME("(not used) keypad 5")
+	PORT_BIT(0x0040, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(6_PAD)) PORT_NAME("(not used) keypad 6")
+	PORT_BIT(0x0080, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(7_PAD)) PORT_NAME("(not used) keypad 7")
+	PORT_BIT(0x0100, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(8_PAD)) PORT_NAME("(not used) keypad 8")
+	PORT_BIT(0x0200, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(9_PAD)) PORT_NAME("(not used) keypad 9")
+	PORT_BIT(0x0400, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(DEL_PAD)) PORT_NAME("(not used) keypad .")
+	PORT_BIT(0x0800, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(PLUS_PAD)) PORT_NAME("(not used) keypad +")
+	PORT_BIT(0x1000, IP_ACTIVE_HIGH, IPT_KEYBOARD) PORT_CHAR(UCHAR_MAMEKEY(MINUS_PAD)) PORT_NAME("(not used) keypad -")
+
+	PORT_START("KBTYPE")
+	PORT_CONFNAME(0x01, 0x00, "Keyboard")
+	PORT_CONFSETTING(0x00, "P/N 081972 (CP/M, BB/M 9.3D)")
+	PORT_CONFSETTING(0x01, "Older (BB/M 9.2A)")
 INPUT_PORTS_END
 
 

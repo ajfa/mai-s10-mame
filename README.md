@@ -19,8 +19,9 @@ disk images: [S10_BBMCPM.zip](http://www.basicfour.de/download/mais10/S10_BBMCPM
 - The AVP boot ROM loading the terminal personality (.TRM) from the AFC through the 32 bit port.
 - Display from the video display table: the font the .TRM loads, half dot shift, reverse, underline,
   blink, bold, double width and height, line drawing, intensity, block or underline cursor, status line.
-- Keyboard with the codes captured from a real S/10 keyboard: PF1 to PF18, FUNCTION (Alt) and its
-  top row functions, cursor and brightness keys, auxiliary keypad; bell.
+- Keyboard with the codes captured from a real S/10 keyboard: PF1 to PF18, I to IV (Alt+F1 to F4),
+  FUNCTION (Alt) and its top row functions, cursor and brightness keys, auxiliary keypad; also the
+  older keyboard that BB/M 9.2A expects (Machine Configuration); bell.
 - NVR, with a built-in default set to Line.
 - FD1793 and two 5.25" 96 tpi drives.
 - The hard disk: the PIO interface board and a Xebec S1410A SASI controller, written at high level into
@@ -29,7 +30,7 @@ disk images: [S10_BBMCPM.zip](http://www.basicfour.de/download/mais10/S10_BBMCPM
   disk program (84005, on HDDFMT.IMG) formats the disk and passes all its disk and service tests. The
   board is only there when `-hard` mounts an image.
 
-Missing: the 132 column mode, a default PC key for I, II, III, IV and two blank keys, the serial
+Missing: the 132 column mode, a default PC key for two blank keys, the serial
 ports and the printer. The bell pitch is a guess. The hard disk has no seek or rotation time, and its ECC polynomial and
 a few bits of the PIO board are deduced, not documented; `docs/hardware.md` says which.
 

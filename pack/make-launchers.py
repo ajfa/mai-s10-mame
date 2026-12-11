@@ -33,6 +33,12 @@ for key, name, title, disks, hd in systems:
         bat.append('if not exist "%W%\\nvram\\s10\\nvram" (mkdir "%W%\\nvram\\s10" & '
                    'copy /y "disks\\harddisk\\nvram-7270" "%W%\\nvram\\s10\\nvram" >nul)')
         opts += " -hard {W}/harddisk.hd"
+    if key == "bbm92":  # its terminal program is for the older keyboard
+        sh.append('grep -q KBTYPE "$W/cfg/s10.cfg" 2>/dev/null || { mkdir -p "$W/cfg"; '
+                  'cp ini/bbm92-keyboard.cfg "$W/cfg/s10.cfg"; }')
+        bat.append('if not exist "%W%\\cfg" mkdir "%W%\\cfg"')
+        bat.append('findstr /c:"KBTYPE" "%W%\\cfg\\s10.cfg" >nul 2>nul || '
+                   'copy /y "ini\\bbm92-keyboard.cfg" "%W%\\cfg\\s10.cfg" >nul')
     sh.append('export LD_LIBRARY_PATH="$PWD/linux/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"')
     sh.append("./linux/s10 " + opts.format(W='"$W"') + ' "$@"')
     sh.append('rc=$?; [ $rc -eq 0 ] || echo "MAME exited with code $rc"')

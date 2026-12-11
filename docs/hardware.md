@@ -128,9 +128,10 @@ full.
 ## Known gaps
 
 - No 132 column mode (MAME shows it as imperfect graphics).
-- I, II, III, IV and the blank keys left and right of the cursor keys have
-  no PC key by default (they can be assigned in MAME's menu). The key codes
-  are the ones Armin Diehl captured from a real keyboard; FUNCTION is on Alt.
+- The blank keys left and right of the cursor keys have no PC key by default
+  (they can be assigned in MAME's menu). The key codes
+  are the ones Armin Diehl captured from a real keyboard; those of the older
+  keyboard that BB/M 9.2A expects are read from its terminal program.
 - Serial ports and printer are not connected.
 - The bell pitch is a guess (1 kHz).
 - The hard disk has no seek or rotation time, and a track that was not
